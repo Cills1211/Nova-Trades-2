@@ -1,0 +1,355 @@
+-- ============================================================
+-- NOVA TRADES INSTA PICK UP (RESTORED TARGET LABEL)
+-- ============================================================
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+-- Configuration
+local STEAL_DELAY = 1.3
+local autoStealEnabled = true
+local autoPotionEnabled = false
+local selectedTargetIndex = 1
+local discordLink = "https://discord.gg/wYtk7Jh7"
+local CARPET_NAME = "Flying Carpet"
+local POTION_NAME = "Giant Potion"
+local BRAINROT_COORDS = Vector3.new(-336, -5, 102) 
+
+-- State
+local teleportKeybind = nil
+local isSettingKeybind = false
+local allAnimalsCache = {}
+local InternalStealCache = {}
+
+-- Services
+local Packages = ReplicatedStorage:WaitForChild("Packages")
+local Datas = ReplicatedStorage:WaitForChild("Datas")
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Synchronizer = require(Packages:WaitForChild("Synchronizer"))
+local AnimalsData = require(Datas:WaitForChild("Animals"))
+local AnimalsShared = require(Shared:WaitForChild("Animals"))
+local NumberUtils = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("NumberUtils"))
+
+-- ============================================================
+-- CORE LOGIC
+-- ============================================================
+
+local function usePotion()
+    local char = LocalPlayer.Character
+    local backpack = LocalPlayer:FindFirstChild("Backpack")
+    local potion = backpack and backpack:FindFirstChild(POTION_NAME)
+    if potion and char and char:FindFirstChild("Humanoid") then
+        char.Humanoid:EquipTool(potion)
+        task.wait(0.1) 
+        potion:Activate()
+    end
+end
+
+local function doBrainrotTeleport()
+    local char = LocalPlayer.Character
+    if char and char:FindFirstChild("HumanoidRootPart") then
+        local backpack = LocalPlayer:FindFirstChild("Backpack")
+        local carpet = backpack and backpack:FindFirstChild(CARPET_NAME)
+        if carpet then char.Humanoid:EquipTool(carpet) end
+        
+        task.wait(0.1)
+        char.HumanoidRootPart.CFrame = CFrame.new(BRAINROT_COORDS)
+        
+        if autoPotionEnabled then
+            task.spawn(function()
+                task.wait(0.8) 
+                usePotion()
+            end)
+        end
+    end
+end
+
+local function executeSteal(prompt)
+    if not autoStealEnabled then return end
+    if InternalStealCache[prompt] and not InternalStealCache[prompt].ready then return end
+    
+    if not InternalStealCache[prompt] then
+        local data = {h = {}, t = {}, ready = true}
+        local h_ok, h_con = pcall(getconnections, prompt.PromptButtonHoldBegan)
+        if h_ok then for _, c in ipairs(h_con) do table.insert(data.h, c.Function) end end
+        local t_ok, t_con = pcall(getconnections, prompt.Triggered)
+        if t_ok then for _, c in ipairs(t_con) do table.insert(data.t, c.Function) end end
+        InternalStealCache[prompt] = data
+    end
+
+    local data = InternalStealCache[prompt]
+    data.ready = false
+    task.spawn(function()
+        for _, fn in ipairs(data.h) do task.spawn(fn) end
+        task.wait(STEAL_DELAY)
+        for _, fn in ipairs(data.t) do task.spawn(fn) end
+        task.wait(0.5)
+        data.ready = true
+    end)
+end
+
+-- ============================================================
+-- UI DESIGN
+-- ============================================================
+
+local screenGui = Instance.new("ScreenGui", PlayerGui)
+screenGui.Name = "NovaBrainrotRestoreUI"
+screenGui.ResetOnSpawn = false
+
+local mainFrame = Instance.new("Frame", screenGui)
+mainFrame.Size = UDim2.new(0, 300, 0, 420)
+mainFrame.Position = UDim2.new(0.5, -150, 0.5, -210)
+mainFrame.BackgroundColor3 = Color3.fromRGB(12, 1, 1)
+mainFrame.BorderSizePixel = 0
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 12)
+local border = Instance.new("UIStroke", mainFrame)
+border.Color = Color3.fromRGB(255, 0, 0)
+border.Thickness = 3
+
+-- TITLE
+local title = Instance.new("TextLabel", mainFrame)
+title.Size = UDim2.new(1, -60, 0, 50)
+title.Position = UDim2.new(0, 15, 0, 10)
+title.Text = "NOVA TRADES\nINSTA PICK UP"
+title.Font = Enum.Font.GothamBlack
+title.TextColor3 = Color3.fromRGB(255, 0, 0)
+title.TextSize = 22
+title.LineHeight = 0.9
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.BackgroundTransparency = 1
+
+-- RESTORED TARGET LABEL
+local targetLabel = Instance.new("TextLabel", mainFrame)
+targetLabel.Size = UDim2.new(1, -30, 0, 20)
+targetLabel.Position = UDim2.new(0, 15, 0, 65)
+targetLabel.Font = Enum.Font.GothamBold
+targetLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+targetLabel.TextSize = 12
+targetLabel.TextXAlignment = Enum.TextXAlignment.Left
+targetLabel.BackgroundTransparency = 1
+targetLabel.RichText = true
+targetLabel.Text = "BRAINROT SELECTED: <font color='#FF0000'>SEARCHING...</font>"
+
+-- TOGGLE SECTION
+local toggleContainer = Instance.new("Frame", mainFrame)
+toggleContainer.Size = UDim2.new(0, 130, 0, 50)
+toggleContainer.Position = UDim2.new(1, -131, 0, 15) 
+toggleContainer.BackgroundTransparency = 1
+
+local stealToggle = Instance.new("TextButton", toggleContainer)
+stealToggle.Size = UDim2.new(0, 45, 0, 45)
+stealToggle.BackgroundColor3 = Color3.fromRGB(0, 200, 0)
+stealToggle.Text = "ON"
+stealToggle.Font = Enum.Font.GothamBlack
+stealToggle.TextColor3 = Color3.fromRGB(255, 255, 255)
+stealToggle.TextSize = 14
+Instance.new("UICorner", stealToggle)
+
+local potionToggle = Instance.new("TextButton", toggleContainer)
+potionToggle.Size = UDim2.new(0, 75, 0, 45)
+potionToggle.Position = UDim2.new(0, 55, 0, 0)
+potionToggle.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+potionToggle.Text = "AUTO GIANT\nPOTION"
+potionToggle.Font = Enum.Font.GothamBlack
+potionToggle.TextColor3 = Color3.fromRGB(150, 150, 150)
+potionToggle.TextSize = 10
+potionToggle.LineHeight = 0.9
+Instance.new("UICorner", potionToggle)
+
+stealToggle.MouseButton1Click:Connect(function()
+    autoStealEnabled = not autoStealEnabled
+    stealToggle.Text = autoStealEnabled and "ON" or "OFF"
+    stealToggle.BackgroundColor3 = autoStealEnabled and Color3.fromRGB(0, 200, 0) or Color3.fromRGB(200, 0, 0)
+end)
+
+potionToggle.MouseButton1Click:Connect(function()
+    autoPotionEnabled = not autoPotionEnabled
+    potionToggle.BackgroundColor3 = autoPotionEnabled and Color3.fromRGB(0, 150, 255) or Color3.fromRGB(40, 40, 40)
+    potionToggle.TextColor3 = autoPotionEnabled and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(150, 150, 150)
+end)
+
+-- SCROLL AREA
+local scroll = Instance.new("ScrollingFrame", mainFrame)
+scroll.Size = UDim2.new(1, -20, 1, -240)
+scroll.Position = UDim2.new(0, 10, 0, 95)
+scroll.BackgroundTransparency = 1
+scroll.BorderSizePixel = 0
+scroll.ScrollBarThickness = 2
+scroll.ScrollBarImageColor3 = Color3.fromRGB(255, 0, 0)
+scroll.CanvasSize = UDim2.new(0, 0, 0, (10 * 35) + (11 * 8)) 
+scroll.ScrollingEnabled = true
+scroll.ElasticBehavior = Enum.ElasticBehavior.Never
+
+local listLayout = Instance.new("UIListLayout", scroll)
+listLayout.Padding = UDim.new(0, 8)
+listLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+
+-- CONTROLS
+local controlsFrame = Instance.new("Frame", mainFrame)
+controlsFrame.Size = UDim2.new(1, -20, 0, 100)
+controlsFrame.Position = UDim2.new(0, 10, 1, -155)
+controlsFrame.BackgroundTransparency = 1
+
+local tpBtn = Instance.new("TextButton", controlsFrame)
+tpBtn.Size = UDim2.new(1, 0, 0, 48)
+tpBtn.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
+tpBtn.Text = "TELEPORT TO BRAINROT\n(ONLY WORKS FIRST SLOT)"
+tpBtn.Font = Enum.Font.GothamBlack
+tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+tpBtn.TextSize = 13
+tpBtn.LineHeight = 1.1
+Instance.new("UICorner", tpBtn).CornerRadius = UDim.new(0, 8)
+tpBtn.MouseButton1Click:Connect(doBrainrotTeleport)
+
+local keyBtn = Instance.new("TextButton", controlsFrame)
+keyBtn.Size = UDim2.new(1, 0, 0, 38)
+keyBtn.Position = UDim2.new(0, 0, 0, 56)
+keyBtn.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+keyBtn.Text = "SET KEYBIND: [NONE]"
+keyBtn.Font = Enum.Font.GothamBlack
+keyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+keyBtn.TextSize = 13
+Instance.new("UICorner", keyBtn).CornerRadius = UDim.new(0, 8)
+local keyStroke = Instance.new("UIStroke", keyBtn)
+keyStroke.Color = Color3.fromRGB(45, 45, 45)
+
+keyBtn.MouseButton1Click:Connect(function()
+    isSettingKeybind = true
+    keyBtn.Text = "PRESS ANY KEY..."
+    keyStroke.Color = Color3.fromRGB(255, 0, 0)
+end)
+
+-- PET BUTTONS
+local petButtons = {}
+for i = 1, 10 do
+    local btn = Instance.new("TextButton", scroll)
+    btn.Size = UDim2.new(1, -5, 0, 35)
+    btn.BackgroundColor3 = Color3.fromRGB(20, 5, 5)
+    btn.Text = "#"..i.." SEARCHING..."
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.GothamBlack 
+    btn.TextSize = 12
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    local s = Instance.new("UIStroke", btn)
+    s.Color = Color3.fromRGB(60, 10, 10)
+    petButtons[i] = {button = btn, stroke = s}
+    btn.MouseButton1Click:Connect(function() selectedTargetIndex = i end)
+end
+
+-- FOOTER
+local footerFrame = Instance.new("Frame", mainFrame)
+footerFrame.Size = UDim2.new(1, -20, 0, 45)
+footerFrame.Position = UDim2.new(0, 10, 1, -48)
+footerFrame.BackgroundTransparency = 1
+
+local discordBtn = Instance.new("TextButton", footerFrame)
+discordBtn.Size = UDim2.new(1, 0, 0, 20)
+discordBtn.BackgroundTransparency = 1
+discordBtn.Text = discordLink
+discordBtn.TextColor3 = Color3.fromRGB(255, 0, 0)
+discordBtn.Font = Enum.Font.GothamBlack
+discordBtn.TextSize = 14
+
+local copyHint = Instance.new("TextLabel", footerFrame)
+copyHint.Size = UDim2.new(1, 0, 0, 20)
+copyHint.Position = UDim2.new(0, 0, 0, 20)
+copyHint.Text = "CLICK TO COPY"
+copyHint.Font = Enum.Font.GothamBlack
+copyHint.TextColor3 = Color3.fromRGB(255, 255, 255)
+copyHint.TextSize = 11
+copyHint.BackgroundTransparency = 1
+
+discordBtn.MouseButton1Click:Connect(function()
+    if setclipboard then
+        setclipboard(discordLink)
+        copyHint.Text = "COPIED TO CLIPBOARD!"
+        copyHint.TextColor3 = Color3.fromRGB(0, 255, 0)
+        task.wait(2)
+        copyHint.Text = "CLICK TO COPY"
+        copyHint.TextColor3 = Color3.fromRGB(255, 255, 255)
+    end
+end)
+
+-- DRAGGING & INPUT
+UserInputService.InputBegan:Connect(function(input, processed)
+    if isSettingKeybind and input.UserInputType == Enum.UserInputType.Keyboard then
+        teleportKeybind = input.KeyCode
+        keyBtn.Text = "KEYBIND: [" .. teleportKeybind.Name .. "]"
+        keyStroke.Color = Color3.fromRGB(45, 45, 45)
+        isSettingKeybind = false
+    elseif not processed and teleportKeybind and input.KeyCode == teleportKeybind then
+        doBrainrotTeleport()
+    end
+end)
+
+local dragging, dragStart, startPos
+mainFrame.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true dragStart = input.Position startPos = mainFrame.Position
+    end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local delta = input.Position - dragStart
+        mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+end)
+
+-- DATA LOOP
+task.spawn(function()
+    while true do
+        local temp = {}
+        pcall(function()
+            for _, plot in ipairs(workspace.Plots:GetChildren()) do
+                local channel = Synchronizer:Get(plot.Name)
+                local animalList = channel and channel:Get("AnimalList")
+                if animalList then
+                    for slot, data in pairs(animalList) do
+                        local info = AnimalsData[data.Index]
+                        if info then
+                            local gen = AnimalsShared:GetGeneration(data.Index, data.Mutation, data.Traits, nil)
+                            table.insert(temp, {name = info.DisplayName, val = gen, plot = plot.Name, slot = tostring(slot)})
+                        end
+                    end
+                end
+            end
+        end)
+        table.sort(temp, function(a, b) return a.val > b.val end)
+        allAnimalsCache = temp
+        task.wait(1.5)
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    local t = tick()
+    local rgb = Color3.fromHSV(t % 5 / 5, 1, 1)
+    local hex = string.format("#%02X%02X%02X", rgb.R*255, rgb.G*255, rgb.B*255)
+
+    for i = 1, 10 do
+        if allAnimalsCache[i] then
+            local petName = allAnimalsCache[i].name:upper()
+            petButtons[i].button.Text = "#" .. i .. " " .. petName .. " ($" .. NumberUtils:ToString(allAnimalsCache[i].val) .. ")"
+            petButtons[i].stroke.Color = (selectedTargetIndex == i) and Color3.fromRGB(255, 0, 0) or Color3.fromRGB(60, 10, 10)
+            
+            if i == selectedTargetIndex then
+                targetLabel.Text = "BRAINROT SELECTED: <font color='" .. hex .. "'>" .. petName .. "</font>"
+                if autoStealEnabled then
+                    pcall(function()
+                        local prompt = workspace.Plots[allAnimalsCache[i].plot].AnimalPodiums[allAnimalsCache[i].slot].Base.Spawn.PromptAttachment:FindFirstChildOfClass("ProximityPrompt")
+                        if prompt then executeSteal(prompt) end
+                    end)
+                end
+            end
+        else
+            petButtons[i].button.Text = "#" .. i .. " SEARCHING..."
+        end
+    end
+end)
